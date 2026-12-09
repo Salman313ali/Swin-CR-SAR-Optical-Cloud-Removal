@@ -500,18 +500,17 @@ class DecloudIRDynamic(nn.Module):
     def __init__(self, in_channels: int):
         super().__init__()
         C = in_channels
-        # assert C % 6 == 0, f"in_channels ({C}) must be divisible by 6"
         self.C = C
 
         # ───────────────────────────────────────────────────────────────────
         # 1) Squeeze‑and‑Excitation (SE) block:
         #    - global avgpool → (B, C, 1, 1) → flatten → (B, C)
-        #    - FC: C → (C//6) → ReLU → (C//6) → C → Sigmoid
+        #    - FC: C → max(C//16, 8) → ReLU → C → Sigmoid
         #    - reshape to (B, C, 1, 1) and multiply with x
         hidden_dim = max(C // 16,8)
         self.global_avgpool = nn.AdaptiveAvgPool2d((1, 1))  # → (B, C, 1, 1)
         self.fc_squeeze = nn.Sequential(
-            nn.Linear(C, hidden_dim, bias=False),  # → (B, C//6)
+            nn.Linear(C, hidden_dim, bias=False),  # → (B, hidden_dim)
             nn.ReLU(inplace=True),
             nn.Linear(hidden_dim, C, bias=False),  # → (B, C)
             nn.Sigmoid()
@@ -530,7 +529,7 @@ class DecloudIRDynamic(nn.Module):
         )
 
         # ───────────────────────────────────────────────────────────────────
-        # 3) Final sigmoid to clamp outputs into [0,1]
+        # 3) Final Tanh: a bounded correction in [-1, 1] that SwinIR.forward adds to the cloudy input
         self.final_activation = nn.Tanh()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -755,16 +754,12 @@ class SwinIR(nn.Module):
         return flops
 
 if __name__ == '__main__':
-    upscale = 1
-    window_size = 8
-    height = (1024 // upscale // window_size + 1) * window_size
-    width = (720 // upscale // window_size + 1) * window_size
-    model = SwinIR(upscale=2, img_size=(height, width),
-                   window_size=window_size, img_range=1., depths=[6, 6, 6, 6,6,6],
-                   embed_dim=180, num_heads=[6, 6, 6, 6,6,6], mlp_ratio=2, upsampler='pixelshuffledirect')
-    print(model)
-    print(height, width, model.flops() / 1e9)
-
-    x = torch.randn((1, 3, height, width))
-    x = model(x)
-    print(x.shape)
+    # Smoke test with the Swin-CR configuration used in train/train.py (CPU is fine).
+    model = SwinIR(upscale=1, img_size=256, window_size=8, img_range=1., depths=[6, 6, 6, 6],
+                   embed_dim=180, num_heads=[6, 6, 6, 6], mlp_ratio=2,
+                   upsampler='pixelshuffle', resi_connection='3conv')
+    sar = torch.rand(1, 2, 256, 256)  # VV, VH
+    rgb = torch.rand(1, 3, 256, 256)  # cloudy R, G, B
+    with torch.no_grad():
+        out = model(sar, rgb)
+    print('output:', tuple(out.shape), 'params (M):', sum(p.numel() for p in model.parameters()) / 1e6)

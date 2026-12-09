@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.pth
+*.ckpt
+saved_models/
+logs/
+log/
+results/
+split_data/
+datasets/
+*.tif
+*.zip
+.ipynb_checkpoints/
+.DS_Store
+.vscode/
+.idea/
